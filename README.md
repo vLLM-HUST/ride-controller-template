@@ -1,8 +1,10 @@
-# RIDE Control Plane Controller 模板
+# RIDE Controller Template · 写一个路由策略
 
-《大模型推理系统与实践》第 8 讲选做加分项目。为 yancan 负责的 RIDE Control Plane 开发一个插件，最多加 30 分。每位学生还需独立完成 [vLLM-HUST 引擎 MOD 必做项目](https://github.com/vLLM-HUST/vllm-hust-mod-template)。
+从 [policy.py](src/course_ride_controller/policy.py) 开始。单个 backend 保持原样转发，配置 backends 列表即可观察轮询。运行 [测试](tests/test_smoke.py) 时，RIDE 启动独立进程，CPU 模型替身返回可核对的回执。
 
-本模板用 RIDE 公共 SDK 注册独立进程，提供健康、身份、状态和非流式请求入口。本地服务器监听回环地址，使用 CPU 模型替身复现请求。起始策略原样转发，学生在 `policy.py` 实现并验证自己的行为。
+- **SDK 在哪里**　[ride/src/ride/sdk](https://github.com/vLLM-HUST/ride/tree/e691386bb18f61354161a216326fc4448b8c6b57/src/ride/sdk) 随 `ride-control-plane` 0.3.4 安装，协议版本 1。[requirements.txt](requirements.txt) 固定源码提交，CI 使用同一入口。
+- **策略在哪里生效**　[请求处理](src/course_ride_controller/__main__.py) 调用 prepare_request 和 decide。[适配器](src/course_ride_controller/adapter.py) 只声明模块和角色。
+- **下一步**　[Demo](https://github.com/vLLM-HUST/ride-controller-demo) 展示并发与排队。[跨仓库示例](https://github.com/vLLM-HUST/ride/blob/e691386bb18f61354161a216326fc4448b8c6b57/docs/guides/FIRST_CONTROLLER.md) 把两个独立插件串起来。
 
 ## 跑通 CPU 冒烟测试
 
@@ -14,7 +16,8 @@ source .venv/bin/activate
 proxy_exceptions="${no_proxy:-${NO_PROXY:-}}"
 export NO_PROXY="127.0.0.1,localhost${proxy_exceptions:+,$proxy_exceptions}"
 export no_proxy="$NO_PROXY"
-python -m pip install 'ride-control-plane @ git+https://github.com/vLLM-HUST/ride.git@e4fb25ec6920624c29f1ad2f261a6e8a4e55755b' .
+python -m pip install -r requirements.txt .
+python -c 'import ride.sdk as s; print(s.__file__, s.PROTOCOL_VERSION)'
 python -m unittest discover -s tests -v
 ```
 
@@ -25,6 +28,19 @@ python -m unittest discover -s tests -v
 ```bash
 RIDE_MANAGED_SMOKE=1 python -m unittest discover -s tests -v
 ```
+
+## 跟踪一个请求
+
+看 `test_round_robin_two_backends`。测试给两个后端分配独立端口，依次打印 A、B、A、B 的地址。各自的回执编号从 1 开始，因此输出依次为 mock-1、mock-1、mock-2、mock-2。
+
+| 阶段 | 看哪里 |
+|---|---|
+| Observe | 读取配置的后端与已派发次数。候选列表不表示健康状态 |
+| Decide | 锁内调用 `decide(candidates, cursor)`，选择目标并推进游标 |
+| Actuate | 锁外使用 PeerClient 转发一次。业务请求无限等待，不重投 |
+| Verify | 对照后端回执、`/status` 的 per_backend 和 completed、failed。计数在重启时归零 |
+
+业务配置只能提供 backend 或 backends 之一。若第一个地址不可达，本次请求返回 502，第二个后端保持零次派发，下一条新请求才转向它。模板只监听回环地址，不能直接作为跨机服务使用。
 
 ## 实现自己的 Controller
 
@@ -47,6 +63,8 @@ RIDE_MANAGED_SMOKE=1 python -m unittest discover -s tests -v 2>&1 | tee "$run_di
 
 在 Linux 或 WSL 运行上述托管测试。每次运行使用独立的日志目录。记录包含本次 CPU 模型替身实验的注册配置、启动与重启时 RIDE 回读的 Ready 和身份、停止状态，以及三个请求的响应（经 Controller、停止后直连模型替身、经重启后的 Controller）。
 
-第 8 讲提交时，在 [实验记录模板](EXPERIMENT.md) 填写日志路径，并另附能触发自己策略的输入和对照结果。真实模型、Ray 和性能验证按选题需要增补。
+## 课程提交
 
-[RIDE SDK 开发契约](https://github.com/vLLM-HUST/ride/blob/e4fb25ec6920624c29f1ad2f261a6e8a4e55755b/docs/guides/CONTROLLER_DEVELOPMENT.md)
+《大模型推理系统与实践》第 8 讲选做加分项目。为 yancan 负责的 RIDE Control Plane 开发一个插件，最多加 30 分。每位学生还需独立完成 [vLLM-HUST 引擎 MOD 必做项目](https://github.com/vLLM-HUST/vllm-hust-mod-template)。
+
+第 8 讲提交时，在 [实验记录模板](EXPERIMENT.md) 填写日志路径，并另附能触发自己策略的输入和对照结果。真实模型、Ray 和性能验证按选题需要增补。
