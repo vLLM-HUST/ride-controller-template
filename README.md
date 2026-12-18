@@ -4,7 +4,7 @@
 
 - **SDK 在哪里**　[ride/src/ride/sdk](https://github.com/vLLM-HUST/ride/tree/e691386bb18f61354161a216326fc4448b8c6b57/src/ride/sdk) 随 `ride-control-plane` 0.3.4 安装，协议版本 1。[requirements.txt](requirements.txt) 固定源码提交，CI 使用同一入口。
 - **策略在哪里生效**　[请求处理](src/course_ride_controller/__main__.py) 调用 prepare_request 和 decide。[适配器](src/course_ride_controller/adapter.py) 只声明模块和角色。
-- **下一步**　[Demo](https://github.com/vLLM-HUST/ride-controller-demo) 展示并发与排队。[跨仓库示例](https://github.com/vLLM-HUST/ride/blob/e691386bb18f61354161a216326fc4448b8c6b57/docs/guides/FIRST_CONTROLLER.md) 把两个独立插件串起来。
+- **下一步**　[Demo](https://github.com/vLLM-HUST/ride-controller-demo/tree/78099bad7254b7c419fc26891f0c3db2bd0b2754) 展示并发与排队。[跨仓库示例](https://github.com/vLLM-HUST/ride/blob/e691386bb18f61354161a216326fc4448b8c6b57/docs/guides/FIRST_CONTROLLER.md) 把两个独立插件串起来。
 
 ## 跑通 CPU 冒烟测试
 
