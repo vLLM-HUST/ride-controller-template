@@ -73,6 +73,8 @@ def specification(directory, backend):
         "backend": backend,
         "state_file": str(directory / "controller-state.json"),
     }
+    if isinstance(backend, list):
+        config["backends"] = config.pop("backend")
     path = directory / "controller.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     return {
@@ -137,15 +139,26 @@ class ControllerSmokeTest(unittest.TestCase):
             management = free_endpoint()
             management_log = directory / "ride.log"
             manager = [
-                sys.executable, "-m", "ride", "start", "--executor", "local",
-                "--listen", management.removeprefix("http://"), "--workspace", "course-smoke",
-                "--state-file", str(directory / "ride-state.json"),
+                sys.executable,
+                "-m",
+                "ride",
+                "start",
+                "--executor",
+                "local",
+                "--listen",
+                management.removeprefix("http://"),
+                "--workspace",
+                "course-smoke",
+                "--state-file",
+                str(directory / "ride-state.json"),
             ]
 
             def ride(*args):
                 result = subprocess.run(
                     [sys.executable, "-m", "ride", *args, "--address", management],
-                    capture_output=True, text=True, timeout=20,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
                 )
                 if result.returncode:
                     raise AssertionError(f"RIDE {' '.join(args)}: {result.stderr}")
@@ -164,12 +177,23 @@ class ControllerSmokeTest(unittest.TestCase):
                 try:
                     wait_for(
                         lambda: PeerClient(management, timeout=2).get("/healthz"),
-                        lambda value: True, "RIDE management", process,
+                        lambda value: True,
+                        "RIDE management",
+                        process,
                     )
-                    original = ride("start", "controller", spec["type"], "--name", name,
-                                    "--config", str(cli_spec))
+                    original = ride(
+                        "start",
+                        "controller",
+                        spec["type"],
+                        "--name",
+                        name,
+                        "--config",
+                        str(cli_spec),
+                    )
                     running = True
-                    first = wait_for(describe, lambda info: info["ready"], "first Controller")
+                    first = wait_for(
+                        describe, lambda info: info["ready"], "first Controller"
+                    )
                     self.assertEqual(first["job_id"], original["job_id"])
                     first_response = self.check_request(spec["endpoint"])
                     ride("stop", "controller", name)
@@ -181,12 +205,16 @@ class ControllerSmokeTest(unittest.TestCase):
                     direct_response = self.check_completion(model)
                     restarted = ride("start", "controller", name)
                     running = True
-                    ready = wait_for(describe, lambda info: info["ready"], "restarted Controller")
+                    ready = wait_for(
+                        describe, lambda info: info["ready"], "restarted Controller"
+                    )
                     self.assertEqual(restarted["job_id"], ready["job_id"])
                     self.assertNotEqual(ready["job_id"], first["job_id"])
                     restarted_response = self.check_request(spec["endpoint"])
                     evidence = {
-                        "configuration": json.loads(Path(spec["configuration"]).read_text()),
+                        "configuration": json.loads(
+                            Path(spec["configuration"]).read_text()
+                        ),
                         "registration": spec,
                         "started": first,
                         "response_via_controller": first_response,
@@ -195,10 +223,65 @@ class ControllerSmokeTest(unittest.TestCase):
                         "restarted": ready,
                         "response_via_restarted_controller": restarted_response,
                     }
-                    print(json.dumps(evidence, indent=2, ensure_ascii=False), flush=True)
+                    print(
+                        json.dumps(evidence, indent=2, ensure_ascii=False), flush=True
+                    )
                 except (AssertionError, OSError):
                     print(management_log.read_text(encoding="utf-8", errors="replace"))
                     raise
                 finally:
                     if running:
                         ride("stop", "controller", name)
+
+    def test_round_robin_two_backends(self):
+        with (
+            TemporaryDirectory() as work,
+            temporary_model() as a,
+            temporary_model() as b,
+        ):
+            directory = Path(work).resolve()
+            spec = specification(directory, [a, b])
+            adapter = controller_adapter(spec["type"])
+            with child(
+                shlex.split(adapter.command(spec)), directory / "route.log"
+            ) as process:
+                wait_for(
+                    lambda: adapter.probe(spec),
+                    lambda v: v["controller_ready"],
+                    "router ready",
+                    process,
+                )
+                client = PeerClient(spec["endpoint"], timeout=4)
+                for target, expected in [(a, 1), (b, 1), (a, 2), (b, 2)]:
+                    response = self.check_completion(client)
+                    self.assertEqual(response["id"], f"mock-{expected}")
+                    self.assertEqual(client.get("/status")["last_backend"], target)
+                    print(f"target={target} receipt={response['id']}")
+                self.assertEqual(client.get("/status")["per_backend"], {a: 2, b: 2})
+
+    def test_failed_route_is_not_retried(self):
+        from ride.sdk import ApiError
+
+        with TemporaryDirectory() as work, temporary_model() as healthy:
+            directory = Path(work).resolve()
+            with socket.socket() as closed:
+                closed.bind(("127.0.0.1", 0))
+                offline = f"http://127.0.0.1:{closed.getsockname()[1]}"
+                spec = specification(directory, [offline, healthy])
+                adapter = controller_adapter(spec["type"])
+                with child(
+                    shlex.split(adapter.command(spec)), directory / "route.log"
+                ) as process:
+                    wait_for(
+                        lambda: adapter.probe(spec),
+                        lambda v: v["controller_ready"],
+                        "router ready",
+                        process,
+                    )
+                    client = PeerClient(spec["endpoint"], timeout=4)
+                    with self.assertRaises(ApiError) as error:
+                        self.check_completion(client)
+                    self.assertEqual(error.exception.status, 502)
+                    self.assertEqual(client.get("/status")["per_backend"][healthy], 0)
+                    self.assertEqual(self.check_completion(client)["id"], "mock-1")
+                    self.assertEqual(client.get("/status")["failed"], 1)

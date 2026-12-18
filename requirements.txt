@@ -1,0 +1,1 @@
+ride-control-plane @ git+https://github.com/vLLM-HUST/ride.git@53ea2c23c791d0ba789c27745d6c2f0a47cd90ce

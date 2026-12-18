@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "course-ride-controller"
-version = "0.1.0"
+version = "0.2.0"
 description = "Starter Controller for the course RIDE Control Plane bonus project"
 readme = "README.md"
 requires-python = ">=3.10"
