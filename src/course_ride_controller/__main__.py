@@ -3,14 +3,14 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from http.client import HTTPException
 from threading import Lock
-from urllib.error import URLError
 from urllib.parse import urlsplit
 
 from ride.sdk import ApiError, PeerClient, PROTOCOL_VERSION, load_configuration
 
 from .adapter import CONTROLLER_TYPE
-from .policy import prepare_request
+from .policy import decide, prepare_request
 
 
 CHAT_PATH = "/v1/chat/completions"
@@ -19,18 +19,40 @@ MAX_BODY_BYTES = 1024 * 1024
 
 def run(config):
     endpoint = urlsplit(config["endpoint"])
-    if endpoint.scheme != "http" or endpoint.hostname != "127.0.0.1" or not endpoint.port:
-        raise ValueError("The CPU starter needs an explicit http://127.0.0.1:PORT endpoint")
+    if (
+        endpoint.scheme != "http"
+        or endpoint.hostname != "127.0.0.1"
+        or not endpoint.port
+    ):
+        raise ValueError(
+            "The CPU starter needs an explicit http://127.0.0.1:PORT endpoint"
+        )
 
-    backend = PeerClient(config["backend"], timeout=5)
+    if ("backend" in config) == ("backends" in config):
+        raise ValueError("Specify either backend or backends")
+    origins = config["backends"] if "backends" in config else [config["backend"]]
+    if (
+        not isinstance(origins, list)
+        or not origins
+        or not all(isinstance(v, str) for v in origins)
+    ):
+        raise ValueError("Expected non-empty list of HTTP origins")
+    clients = [PeerClient(url, timeout=None) for url in origins]
+    backends = {client.endpoint: client for client in clients}
+    if len(backends) != len(clients):
+        raise ValueError("Duplicate backend")
+    candidates = tuple(backends)
     identity = {
         "id": config["id"],
         "role": CONTROLLER_TYPE,
         "configuration_sha256": config["_sha256"],
         "protocol_version": PROTOCOL_VERSION,
-        "backend": backend.endpoint,
+        "backends": candidates,
     }
-    counters = {"completed": 0, "failed": 0}
+    if len(clients) == 1:
+        identity["backend"] = clients[0].endpoint
+    counters = {"completed": 0, "failed": 0, "dispatched": 0, "last_backend": None}
+    per_backend = dict.fromkeys(candidates, 0)
     lock = Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -49,7 +71,7 @@ def run(config):
                 self.reply(200, identity)
             elif self.path == "/status":
                 with lock:
-                    snapshot = dict(counters)
+                    snapshot = dict(counters, per_backend=per_backend.copy())
                 self.reply(200, snapshot)
             else:
                 self.reply(404, {"error": "Unknown endpoint"})
@@ -63,19 +85,38 @@ def run(config):
                 if not 0 < size <= MAX_BODY_BYTES:
                     raise ValueError("Expected a JSON body of at most 1 MiB")
                 request = json.loads(self.rfile.read(size))
-                if not isinstance(request, dict) or request.get("stream", False) is not False:
+                if (
+                    not isinstance(request, dict)
+                    or request.get("stream", False) is not False
+                ):
                     raise ValueError("Expected a non-streaming JSON request")
             except ValueError as error:
                 self.reply(400, {"error": str(error)})
                 return
 
             outgoing = prepare_request(request)
+            # Reserve the turn atomically, then release the lock before network I/O.
+            with lock:
+                cursor = counters["dispatched"]
+                target = decide(candidates, cursor)
+                if target in backends:
+                    counters["dispatched"] += 1
+                    counters["last_backend"] = target
+                    per_backend[target] += 1
+            if target not in backends:
+                self.forwarded(503, {"error": "No eligible backend"})
+                return
+            self.log_message("request=%d decide=%s", cursor + 1, target)
             try:
-                response = backend.post(CHAT_PATH, outgoing)
+                response = backends[target].post(CHAT_PATH, outgoing)
             except ApiError as error:
-                self.forwarded(error.status, {"error": "Model service rejected the request"})
-            except (URLError, TimeoutError, ValueError):
-                self.forwarded(502, {"error": "Model service unavailable or returned invalid JSON"})
+                self.forwarded(
+                    error.status, {"error": "Model service rejected the request"}
+                )
+            except (OSError, HTTPException, ValueError):
+                self.forwarded(
+                    502, {"error": "Model service unavailable or returned invalid JSON"}
+                )
             else:
                 self.forwarded(200, response)
 
