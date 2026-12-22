@@ -1,6 +1,6 @@
 # RIDE Controller Template · 写一个路由策略
 
-按 [RIDE Controller 统一开发与验收规范](https://github.com/vLLM-HUST/ride/blob/4edc019a6f993c9d2463fceea62c32d305b60908/docs/reference/CONTROLLER_STANDARD.md)提交。请先看[本例验收表](ACCEPTANCE.md)，区分本机结果与实机证据。
+按 [RIDE Controller 统一开发与验收规范](https://github.com/vLLM-HUST/ride/blob/87a50c4819a17c297df68de2ede273e98d3bffa0/docs/reference/CONTROLLER_STANDARD.md)提交。请先看[本例验收表](ACCEPTANCE.md)，区分本机结果与实机证据。
 
 从 [policy.py](src/course_ride_controller/policy.py) 开始。单个 backend 保持原样转发，配置 backends 列表即可观察轮询。运行 [测试](tests/test_smoke.py) 时，RIDE 启动独立进程，CPU 模型替身返回可核对的回执。
 

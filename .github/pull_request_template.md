@@ -5,7 +5,7 @@
 
 ## 验证
 
-涉及 Controller 时按[统一规范](https://github.com/vLLM-HUST/ride/blob/4edc019a6f993c9d2463fceea62c32d305b60908/docs/reference/CONTROLLER_STANDARD.md)填写交付表。逐项附最终 SHA、复跑命令、预期与实际、原始日志和证据路径。分开报告 CPU、托管、Ray、实机、移植性能和研究收益。列明失败、阻塞、未运行项和负责人。
+涉及 Controller 时按[统一规范](https://github.com/vLLM-HUST/ride/blob/87a50c4819a17c297df68de2ede273e98d3bffa0/docs/reference/CONTROLLER_STANDARD.md)填写交付表。逐项附最终 SHA、复跑命令、预期与实际、原始日志和证据路径。分开报告 CPU、托管、Ray、实机、移植性能和研究收益。列明失败、阻塞、未运行项和负责人。
 
 ## 审查
 
